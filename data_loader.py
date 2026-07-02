@@ -19,7 +19,7 @@ from tensorflow import keras
 from tensorflow.keras.preprocessing.image import ImageDataGenerator
 from tensorflow.keras.applications import resnet50, efficientnet
 
-from config import CONFIG, EMOTIONS
+from config import CONFIG, EMOTIONS, IMG_ARRS_NOFACE
 
 
 def get_preprocess_fn(backbone):
@@ -67,6 +67,9 @@ def compute_pos_weights(labels):
 class EmotionDataGenerator(keras.utils.Sequence):
     """Gerador que carrega arrays .npy sob demanda (multi-etiqueta)."""
 
+    # Avisa apenas uma vez se a versão sem-rosto não existir (fallback p/ original).
+    _warned_missing_noface = False
+
     def __init__(self, image_paths, labels, batch_size, img_size,
                  backbone='resnet50', augment=False, shuffle=True):
         super().__init__()
@@ -96,7 +99,24 @@ class EmotionDataGenerator(keras.utils.Sequence):
         return int(np.ceil(len(self.image_paths) / self.batch_size))
 
     def _load_image(self, path):
-        """Carrega um .npy RGB e devolve float32 (224,224,3) sem pré-processar."""
+        """Carrega um .npy RGB e devolve float32 (224,224,3) sem pré-processar.
+
+        Com CONFIG['remove_faces'] ativo, prefere a versão com rosto desfocado em
+        IMG_ARRS_NOFACE (mesmo nome de ficheiro). Se não existir, faz fallback
+        para o crop original e avisa uma única vez.
+        """
+        if CONFIG.get('remove_faces'):
+            noface_path = os.path.join(IMG_ARRS_NOFACE, os.path.basename(path))
+            # Usa a versão sem-rosto só se existir E não estiver truncada (>1KB);
+            # um header .npy corrompido (~128 bytes) faria np.load falhar.
+            if os.path.exists(noface_path) and os.path.getsize(noface_path) > 1024:
+                path = noface_path
+            elif not EmotionDataGenerator._warned_missing_noface:
+                print(f"Aviso: versão sem-rosto não encontrada em {IMG_ARRS_NOFACE} "
+                      f"(ex.: {os.path.basename(path)}); a usar crops originais. "
+                      f"Execute 'python apply_face_removal.py' para gerar a versão sem rosto.")
+                EmotionDataGenerator._warned_missing_noface = True
+
         arr = np.load(path).astype(np.float32)
         if arr.shape[:2] != self.img_size:
             arr = tf.image.resize(arr, self.img_size).numpy()

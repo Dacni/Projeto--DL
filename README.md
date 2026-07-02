@@ -19,9 +19,26 @@ Sistema de classificacao de emocoes baseado exclusivamente em posturas corporais
 ## Metodologia
 
 ### Pre-processamento
-- Remocao automatica de rostos (MediaPipe Face Detection + Gaussian Blur)
+- **Remocao automatica de rostos APLICADA ao pipeline `.npy`** (MediaPipe Tasks
+  `FaceDetector` / BlazeFace, com fallback para OpenCV Haar Cascade) + Gaussian
+  Blur. O script `apply_face_removal.py` percorre os crops originais em
+  `data/emotic/img_arrs/`, desfoca a regiao do rosto e grava a versao sem-rosto
+  (mesmo nome de ficheiro) em `data/emotic/img_arrs_noface/`. O processamento usa
+  **cache** (salta ficheiros ja gerados), pelo que e executado uma so vez sobre
+  os ~34k crops.
+- **Modelo de deteccao:** o MediaPipe >= 0.10 removeu a API legada `mp.solutions`,
+  pelo que se usa a API Tasks com o modelo `models/blaze_face_short_range.tflite`
+  (ver Instalacao). Se o modelo nao existir, faz fallback automatico para o Haar
+  Cascade do OpenCV (menos preciso, sujeito a falsos positivos).
+- Quando `CONFIG['remove_faces'] = True` (config.py), o `data_loader` carrega
+  automaticamente os crops sem rosto; se a versao sem-rosto nao existir, faz
+  fallback para o crop original e avisa uma vez.
 - Extracao de bounding boxes individuais
 - Normalizacao para 224x224 pixels
+
+> **Nota de cor:** os crops `.npy` estao em RGB, mas `remove_face_mediapipe`
+> assume input BGR na conversao interna; `apply_face_removal.py` passa o array em
+> BGR ao detetor (e reconverte para RGB ao gravar) para garantir deteção correta.
 
 ### Formulacao do problema
 O EMOTIC e **multi-etiqueta**: cada pessoa pode exibir varias das 26 emocoes
@@ -51,7 +68,8 @@ e nao softmax + categorical crossentropy.
 ├── load_emotic_direct.py     # Gera annotations.json (multi-etiqueta, splits oficiais)
 ├── data_loader.py            # Geradores de dados (.npy + preprocess por backbone)
 ├── cnn_models.py             # Arquiteturas, focal loss e fine-tuning em 2 fases
-├── face_removal.py           # Remocao de rostos (MediaPipe/OpenCV)
+├── face_removal.py           # Classe FaceRemover (MediaPipe/OpenCV + Gaussian Blur)
+├── apply_face_removal.py     # Aplica o blur facial aos crops .npy (cache -> img_arrs_noface)
 ├── evaluation.py             # Metricas multi-etiqueta (mAP, F1, AP por classe)
 ├── train.py                  # Script principal de treino (ponto de entrada)
 ├── visualize_emotic.py       # Visualizacao do dataset
@@ -64,10 +82,18 @@ e nao softmax + categorical crossentropy.
 # Instalar dependencias
 pip install -r requirements.txt
 
-# Carregar dataset EMOTIC
+# Descarregar o modelo de deteccao facial (BlazeFace, ~225 KB) para models/
+#   (necessario para a remocao de rostos via MediaPipe Tasks)
+curl -L -o models/blaze_face_short_range.tflite \
+  https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
+
+# Carregar dataset EMOTIC (gera annotations.json + crops .npy)
 python load_emotic_direct.py
 
-# Treinar modelo
+# Aplicar remocao de rostos aos crops .npy (cache; corre uma vez)
+python apply_face_removal.py
+
+# Treinar modelo (le os crops sem rosto se CONFIG['remove_faces'] = True)
 python train.py
 ```
 
@@ -102,12 +128,10 @@ python train.py
 ## Limitacoes e Trabalho Futuro
 
 ### Trabalho futuro
-1. **Remocao facial no pipeline `.npy`** — `face_removal.py` so e aplicado ao
-   caminho antigo de crops JPG; falta aplica-lo (em cache) aos arrays `.npy`
-2. Usar **keypoints de pose** (MediaPipe Pose) em vez da imagem crua
-3. Incorporar informacao **temporal** (video)
-4. Testar noutros datasets (BodyTalk, HAPPEI)
-5. Ajustar o **limiar** de decisao por classe (em vez de 0.5 global)
+1. Usar **keypoints de pose** (MediaPipe Pose) em vez da imagem crua
+2. Incorporar informacao **temporal** (video)
+3. Testar noutros datasets (BodyTalk, HAPPEI)
+4. Ajustar o **limiar** de decisao por classe (em vez de 0.5 global)
 
 ## Implicacoes Eticas
 

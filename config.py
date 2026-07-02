@@ -7,11 +7,19 @@ O EMOTIC é um problema MULTI-ETIQUETA: cada pessoa pode exibir várias das
 crossentropy, e não softmax + categorical crossentropy.
 """
 
+import os
+
 import numpy as np
 
 # Reprodutibilidade
 SEED = 42
 np.random.seed(SEED)
+
+# Caminhos dos crops .npy.
+#   IMG_ARRS         -> crops originais (rosto visível)
+#   IMG_ARRS_NOFACE  -> crops com rosto desfocado (gerados por apply_face_removal.py)
+IMG_ARRS = os.path.join('data', 'emotic', 'img_arrs')
+IMG_ARRS_NOFACE = os.path.join('data', 'emotic', 'img_arrs_noface')
 
 # Nomes das 26 colunas de emoção, exatamente como aparecem nos CSV do EMOTIC.
 # A ordem desta lista define a ordem dos vetores multi-hot de labels.
@@ -40,4 +48,9 @@ CONFIG = {
     'backbone': 'resnet50',          # 'resnet50' | 'efficientnet' | 'custom'
     'classification_threshold': 0.5,  # limiar para converter probabilidades em labels
     'seed': SEED,
+
+    # Premissa do projeto: classificar pela POSTURA, não pelo rosto.
+    # Com True, o data_loader lê os crops com rosto desfocado de IMG_ARRS_NOFACE
+    # (gerados previamente por apply_face_removal.py).
+    'remove_faces': True,
 }
