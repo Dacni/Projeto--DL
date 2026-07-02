@@ -22,23 +22,11 @@ if current_dir not in sys.path:
 import tensorflow as tf
 
 from config import CONFIG, EMOTIONS, SEED
-from data_loader import EmotionDataGenerator, load_annotations, compute_pos_weights
+from data_loader import make_dataset, compute_pos_weights, PACKED_DIR
 from cnn_models import EmotionCNNModels, create_callbacks
 from evaluation import ModelEvaluator
 
 tf.random.set_seed(SEED)
-ANNOTATIONS_FILE = "data/emotic/annotations.json"
-
-
-def _make_gen(paths, labels, augment):
-    return EmotionDataGenerator(
-        paths, labels,
-        batch_size=CONFIG['batch_size'],
-        img_size=(CONFIG['img_height'], CONFIG['img_width']),
-        backbone=CONFIG['backbone'],
-        augment=augment,
-        shuffle=augment,
-    )
 
 
 def _plot_history(histories, save_path):
@@ -71,27 +59,25 @@ def train_model():
     print(f" Backbone: {CONFIG['backbone']}  |  Classes: {CONFIG['num_classes']}")
     print("=" * 70)
 
-    if not os.path.exists(ANNOTATIONS_FILE):
-        print(f" ERRO: {ANNOTATIONS_FILE} não encontrado.")
-        print(" Execute primeiro: python load_emotic_direct.py")
-        sys.exit(1)
-
     os.makedirs('models', exist_ok=True)
     os.makedirs('results', exist_ok=True)
 
-    # ---- Dados (splits oficiais) ----
+    # ---- Dados (splits oficiais, empacotados por pack_dataset.py) ----
     print("\nPASSO 1: Carregar dados...")
-    splits = load_annotations(ANNOTATIONS_FILE)
-    X_train, y_train = splits['train']
-    X_val, y_val = splits['val']
-    X_test, y_test = splits['test']
+    try:
+        train_ds, y_train = make_dataset(
+            'train', CONFIG['batch_size'], CONFIG['backbone'], shuffle=True)
+        val_ds, _ = make_dataset('val', CONFIG['batch_size'], CONFIG['backbone'])
+        test_ds, y_test = make_dataset('test', CONFIG['batch_size'], CONFIG['backbone'])
+    except FileNotFoundError as e:
+        print(f" ERRO: {e}")
+        sys.exit(1)
+    print(f" train: {len(y_train)} | test: {len(y_test)} amostras (de {PACKED_DIR})")
 
+    # Diagnóstico do desbalanceamento (a loss focal é que o mitiga)
     pos_weights = compute_pos_weights(y_train)
     print(f" Desbalanceamento (neg/pos) — máx: {pos_weights.max():.1f}, "
           f"mín: {pos_weights.min():.1f}")
-
-    train_gen = _make_gen(X_train, y_train, augment=True)
-    val_gen = _make_gen(X_val, y_val, augment=False)
 
     # ---- Modelo ----
     print("\nPASSO 2: Construir modelo...")
@@ -106,7 +92,7 @@ def train_model():
     # ---- Fase 1: cabeça ----
     print("\nPASSO 3: Treino fase 1 (cabeça, base congelada)...")
     h1 = model.fit(
-        train_gen, validation_data=val_gen,
+        train_ds, validation_data=val_ds,
         epochs=CONFIG['epochs_head'], callbacks=callbacks, verbose=1,
     )
     histories.append(h1)
@@ -118,7 +104,7 @@ def train_model():
             model, CONFIG['finetune_layers'], CONFIG['learning_rate_finetune'],
         )
         h2 = model.fit(
-            train_gen, validation_data=val_gen,
+            train_ds, validation_data=val_ds,
             epochs=CONFIG['epochs_finetune'], callbacks=callbacks, verbose=1,
         )
         histories.append(h2)
@@ -128,7 +114,7 @@ def train_model():
     # ---- Avaliação ----
     print("\nPASSO 5: Avaliar no conjunto de teste...")
     evaluator = ModelEvaluator(model, class_names=EMOTIONS)
-    evaluator.evaluate(X_test, y_test, batch_size=CONFIG['batch_size'])
+    evaluator.evaluate(test_ds, y_test)
 
     # ---- Guardar ----
     model_path = f"models/emotion_{CONFIG['backbone']}_final.keras"

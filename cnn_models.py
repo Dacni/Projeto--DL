@@ -27,6 +27,20 @@ def _find_backbone(model):
     return None
 
 
+def _augmentation():
+    """Augmentation DENTRO do modelo (corre na GPU e desliga-se na inferência).
+
+    Substitui o ImageDataGenerator legado (CPU, por-imagem): flip horizontal,
+    rotação ±15°, translação ±10% e zoom ±10%, como no pipeline anterior.
+    """
+    return keras.Sequential([
+        layers.RandomFlip('horizontal', seed=CONFIG['seed']),
+        layers.RandomRotation(15 / 360, fill_mode='nearest', seed=CONFIG['seed']),
+        layers.RandomTranslation(0.1, 0.1, fill_mode='nearest', seed=CONFIG['seed']),
+        layers.RandomZoom(0.1, fill_mode='nearest', seed=CONFIG['seed']),
+    ], name='augmentation')
+
+
 class EmotionCNNModels:
     """Fábrica de arquiteturas CNN."""
 
@@ -34,6 +48,7 @@ class EmotionCNNModels:
     def create_custom_cnn(input_shape, num_classes):
         return models.Sequential([
             layers.Input(shape=input_shape),
+            _augmentation(),
             layers.Conv2D(32, (3, 3), activation='relu'),
             layers.BatchNormalization(),
             layers.MaxPooling2D((2, 2)),
@@ -69,7 +84,8 @@ class EmotionCNNModels:
         base_model.trainable = False  # fase 1: base congelada
 
         inputs = keras.Input(shape=input_shape)
-        x = base_model(inputs, training=False)
+        x = _augmentation()(inputs)
+        x = base_model(x, training=False)
         x = layers.GlobalAveragePooling2D()(x)
         x = layers.BatchNormalization()(x)
         x = layers.Dense(512, activation='relu')(x)

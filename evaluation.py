@@ -20,7 +20,6 @@ from sklearn.metrics import (
 )
 
 from config import CONFIG, EMOTIONS
-from data_loader import EmotionDataGenerator
 
 
 class ModelEvaluator:
@@ -31,19 +30,11 @@ class ModelEvaluator:
         self.class_names = list(class_names) if class_names is not None else list(EMOTIONS)
         self.threshold = threshold if threshold is not None else CONFIG['classification_threshold']
 
-    def predict(self, X_paths, y_true, batch_size=32):
-        gen = EmotionDataGenerator(
-            X_paths, y_true, batch_size=batch_size,
-            img_size=(CONFIG['img_height'], CONFIG['img_width']),
-            backbone=CONFIG['backbone'], augment=False, shuffle=False,
-        )
-        y_probs = self.model.predict(gen, verbose=1)
-        return y_probs
-
-    def evaluate(self, X_paths, y_true, batch_size=32, save_dir='results'):
+    def evaluate(self, dataset, y_true, save_dir='results'):
+        """Avalia o modelo num tf.data.Dataset (SEM shuffle, na ordem de y_true)."""
         os.makedirs(save_dir, exist_ok=True)
         y_true = np.asarray(y_true, dtype=np.float32)
-        y_probs = self.predict(X_paths, y_true, batch_size)
+        y_probs = self.model.predict(dataset, verbose=1)
         y_pred = (y_probs >= self.threshold).astype(int)
 
         # mAP (não depende de limiar)

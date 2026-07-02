@@ -28,36 +28,12 @@ if current_dir not in sys.path:
 
 import tensorflow as tf
 
-from config import CONFIG, EMOTIONS, SEED, IMG_ARRS_NOFACE
-from data_loader import EmotionDataGenerator, load_annotations
+from config import CONFIG, EMOTIONS, SEED
+from data_loader import make_dataset
 from cnn_models import EmotionCNNModels
-
-ANNOTATIONS_FILE = "data/emotic/annotations.json"
 
 np.random.seed(SEED)
 tf.random.set_seed(SEED)
-
-
-def _report_data_source(paths):
-    """Quantos crops do subconjunto têm versão sem-rosto em cache (vs fallback)."""
-    if not CONFIG.get('remove_faces'):
-        return None
-    have = sum(
-        os.path.exists(os.path.join(IMG_ARRS_NOFACE, os.path.basename(p)))
-        for p in paths
-    )
-    return have, len(paths)
-
-
-def _make_gen(paths, labels, batch_size, augment):
-    return EmotionDataGenerator(
-        paths, labels,
-        batch_size=batch_size,
-        img_size=(CONFIG['img_height'], CONFIG['img_width']),
-        backbone=CONFIG['backbone'],
-        augment=augment,
-        shuffle=augment,
-    )
 
 
 def main(n_train, n_val, n_test, batch_size):
@@ -72,31 +48,20 @@ def main(n_train, n_val, n_test, batch_size):
         checks.append((desc, bool(ok)))
         print(f"   [{'OK ' if ok else 'FALHOU'}] {desc}")
 
-    if not os.path.exists(ANNOTATIONS_FILE):
-        print(f" ERRO: {ANNOTATIONS_FILE} não existe. Corra: python load_emotic_direct.py")
-        sys.exit(1)
-
     # ---- 1) Dados ----
-    print("\n[1/5] Carregar dados (subconjunto)...")
-    splits = load_annotations(ANNOTATIONS_FILE)
-    X_tr, y_tr = splits['train']
-    X_va, y_va = splits['val']
-    X_te, y_te = splits['test']
-    X_tr, y_tr = X_tr[:n_train], y_tr[:n_train]
-    X_va, y_va = X_va[:n_val], y_va[:n_val]
-    X_te, y_te = X_te[:n_test], y_te[:n_test]
-    check("subconjunto não vazio", len(X_tr) and len(X_va) and len(X_te))
+    print("\n[1/5] Carregar dados (subconjunto dos splits empacotados)...")
+    try:
+        train_ds, y_tr = make_dataset('train', batch_size, CONFIG['backbone'],
+                                      shuffle=True, limit=n_train)
+        val_ds, y_va = make_dataset('val', batch_size, CONFIG['backbone'], limit=n_val)
+        test_ds, y_te = make_dataset('test', batch_size, CONFIG['backbone'], limit=n_test)
+    except FileNotFoundError as e:
+        print(f" ERRO: {e}")
+        sys.exit(1)
+    check("subconjunto não vazio", len(y_tr) and len(y_va) and len(y_te))
 
-    src = _report_data_source(X_tr)
-    if src is not None:
-        have, total = src
-        print(f"   Treino a ler do img_arrs_noface: {have}/{total} "
-              f"(restantes usam fallback p/ original)")
-
-    train_gen = _make_gen(X_tr, y_tr, batch_size, augment=True)
-    val_gen = _make_gen(X_va, y_va, batch_size, augment=False)
-
-    Xb, yb = train_gen[0]
+    Xb, yb = next(iter(train_ds))
+    Xb, yb = Xb.numpy(), yb.numpy()
     check(f"batch shape {Xb.shape} e labels {yb.shape}",
           Xb.ndim == 4 and Xb.shape[1:] == (CONFIG['img_height'], CONFIG['img_width'], 3)
           and yb.shape[1] == CONFIG['num_classes'])
@@ -112,7 +77,7 @@ def main(n_train, n_val, n_test, batch_size):
 
     # ---- 3) Fase 1: cabeça (1 época) ----
     print("\n[3/5] Treino fase 1 — cabeça (1 época)...")
-    h1 = model.fit(train_gen, validation_data=val_gen, epochs=1, verbose=1)
+    h1 = model.fit(train_ds, validation_data=val_ds, epochs=1, verbose=1)
     loss1 = h1.history['loss'][-1]
     check(f"loss da cabeça finito ({loss1:.4f})", np.isfinite(loss1))
 
@@ -121,7 +86,7 @@ def main(n_train, n_val, n_test, batch_size):
         print("\n[4/5] Treino fase 2 — fine-tuning (1 época)...")
         model = EmotionCNNModels.enable_finetuning(
             model, CONFIG['finetune_layers'], CONFIG['learning_rate_finetune'])
-        h2 = model.fit(train_gen, validation_data=val_gen, epochs=1, verbose=1)
+        h2 = model.fit(train_ds, validation_data=val_ds, epochs=1, verbose=1)
         loss2 = h2.history['loss'][-1]
         check(f"loss do fine-tuning finito ({loss2:.4f})", np.isfinite(loss2))
     else:
@@ -129,10 +94,9 @@ def main(n_train, n_val, n_test, batch_size):
 
     # ---- 5) Inferência + save/load ----
     print("\n[5/5] Inferência no teste + save/load do modelo...")
-    test_gen = _make_gen(X_te, y_te, batch_size, augment=False)
-    preds = model.predict(test_gen, verbose=0)
+    preds = model.predict(test_ds, verbose=0)
     check(f"predições shape {preds.shape}",
-          preds.shape == (len(X_te), CONFIG['num_classes']))
+          preds.shape == (len(y_te), CONFIG['num_classes']))
     check("predições finitas e em [0,1] (sigmoid)",
           np.isfinite(preds).all() and preds.min() >= 0.0 and preds.max() <= 1.0)
 
@@ -140,7 +104,7 @@ def main(n_train, n_val, n_test, batch_size):
         path = os.path.join(tmp, "smoke_model.keras")
         model.save(path)
         reloaded = tf.keras.models.load_model(path)
-        preds2 = reloaded.predict(test_gen, verbose=0)
+        preds2 = reloaded.predict(test_ds, verbose=0)
         check("modelo grava e recarrega com predições idênticas",
               np.allclose(preds, preds2, atol=1e-4))
 
