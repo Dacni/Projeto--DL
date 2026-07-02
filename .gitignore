@@ -12,6 +12,7 @@ env/
 # IDE
 .idea/
 .vscode/
+.claude/
 
 # Modelos e resultados gerados
 models/
