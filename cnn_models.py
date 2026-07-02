@@ -18,6 +18,13 @@ from tensorflow.keras.callbacks import ModelCheckpoint, EarlyStopping, ReduceLRO
 
 from config import CONFIG
 
+# Bloco a partir do qual a backbone é descongelada na fase 2 (por NOME).
+DEFAULT_FINETUNE_BLOCK = {
+    'resnet50': 'conv5_',
+    'efficientnet': 'block6',
+    'efficientnetv2': 'block6',
+}
+
 
 def enable_mixed_precision():
     """Ativa mixed_float16 se houver GPU (em CPU torna o treino mais lento).
@@ -32,9 +39,12 @@ def enable_mixed_precision():
 
 
 def _find_backbone(model):
-    """Localiza a backbone (sub-modelo Functional) dentro do modelo de transfer learning."""
+    """Localiza a backbone (sub-modelo Functional) dentro do modelo de transfer learning.
+
+    Ignora o bloco 'augmentation' (também é um keras.Model, mas não é a backbone).
+    """
     for layer in model.layers:
-        if isinstance(layer, keras.Model):
+        if isinstance(layer, keras.Model) and layer.name != 'augmentation':
             return layer
     return None
 
@@ -148,33 +158,52 @@ class EmotionCNNModels:
         return model
 
     @staticmethod
-    def enable_finetuning(model, num_layers, learning_rate=1e-5):
+    def enable_finetuning(model, learning_rate=1e-5, from_block=None):
         """
-        Fase 2: descongela as últimas `num_layers` camadas da backbone e
-        recompila com um learning rate baixo.
+        Fase 2: descongela a backbone a partir do bloco NOMEADO `from_block`
+        (p.ex. 'conv5_' na ResNet50) e recompila com learning rate baixo.
+
+        Por nome é robusto a mudanças na enumeração de camadas entre versões
+        do Keras — "últimas N camadas" por índice não é. BatchNorm fica
+        congelada (boa prática de transfer learning).
         """
         base = _find_backbone(model)
         if base is None:
             print(" Modelo sem backbone congelável (provavelmente CNN custom).")
             return model
 
+        if from_block is None:
+            from_block = DEFAULT_FINETUNE_BLOCK.get(CONFIG['backbone'], 'conv5_')
+        if not any(l.name.startswith(from_block) for l in base.layers):
+            raise ValueError(
+                f"Nenhuma camada da backbone começa por '{from_block}'. "
+                f"Exemplos de nomes: {[l.name for l in base.layers[-5:]]}")
+
         base.trainable = True
-        for layer in base.layers[:-num_layers]:
-            layer.trainable = False
-        # BatchNorm congelada durante fine-tuning (boa prática de transfer learning)
-        for layer in base.layers[-num_layers:]:
-            if isinstance(layer, layers.BatchNormalization):
-                layer.trainable = False
+        unfreeze = False
+        n_unfrozen = 0
+        for layer in base.layers:
+            if layer.name.startswith(from_block):
+                unfreeze = True
+            layer.trainable = unfreeze and not isinstance(layer, layers.BatchNormalization)
+            n_unfrozen += layer.trainable
+        print(f" Fine-tuning a partir de '{from_block}': "
+              f"{n_unfrozen} camadas descongeladas (BatchNorm mantida congelada).")
 
         return EmotionCNNModels.compile_model(model, learning_rate)
 
 
-def create_callbacks(model_name):
-    """Callbacks de treino. Monitoriza val_auc (mais informativo que accuracy)."""
+def create_callbacks(model_name, phase):
+    """Callbacks de treino, NOVOS por fase. Monitoriza val_auc.
+
+    O checkpoint leva o nome da fase ('head' | 'finetune'): assim o melhor
+    modelo da fase 1 nunca é sobrescrito por uma fase 2 pior, e as duas fases
+    ficam comparáveis em disco.
+    """
     os.makedirs('models', exist_ok=True)
 
     checkpoint = ModelCheckpoint(
-        f'models/{model_name}_best.keras',
+        f'models/{model_name}_best_{phase}.keras',
         monitor='val_auc', mode='max',
         save_best_only=True, verbose=1,
     )

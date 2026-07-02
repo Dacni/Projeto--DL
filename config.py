@@ -42,7 +42,9 @@ CONFIG = {
     'epochs_finetune': 25,
     'learning_rate': 1e-3,          # fase 1 (cabeça)
     'learning_rate_finetune': 1e-5,  # fase 2 (fine-tuning)
-    'finetune_layers': 30,           # nº de camadas do topo da base a descongelar
+    # Bloco (por nome) a partir do qual a base é descongelada na fase 2.
+    # None => default da backbone (cnn_models.DEFAULT_FINETUNE_BLOCK, p.ex. 'conv5_')
+    'finetune_from_block': None,
 
     'num_classes': len(EMOTIONS),    # 26
     'backbone': 'resnet50',          # 'resnet50' | 'efficientnet' | 'custom'

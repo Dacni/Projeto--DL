@@ -85,7 +85,8 @@ def main(n_train, n_val, n_test, batch_size):
     if CONFIG['backbone'] in ('resnet50', 'efficientnet'):
         print("\n[4/5] Treino fase 2 — fine-tuning (1 época)...")
         model = EmotionCNNModels.enable_finetuning(
-            model, CONFIG['finetune_layers'], CONFIG['learning_rate_finetune'])
+            model, CONFIG['learning_rate_finetune'],
+            from_block=CONFIG['finetune_from_block'])
         h2 = model.fit(train_ds, validation_data=val_ds, epochs=1, verbose=1)
         loss2 = h2.history['loss'][-1]
         check(f"loss do fine-tuning finito ({loss2:.4f})", np.isfinite(loss2))

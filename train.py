@@ -86,14 +86,15 @@ def train_model():
     model = EmotionCNNModels.compile_model(model, CONFIG['learning_rate'])
     print(f" Modelo criado ({model.count_params():,} parâmetros)")
 
-    callbacks = create_callbacks(f"emotion_{CONFIG['backbone']}")
     histories = []
 
     # ---- Fase 1: cabeça ----
     print("\nPASSO 3: Treino fase 1 (cabeça, base congelada)...")
     h1 = model.fit(
         train_ds, validation_data=val_ds,
-        epochs=CONFIG['epochs_head'], callbacks=callbacks, verbose=1,
+        epochs=CONFIG['epochs_head'],
+        callbacks=create_callbacks(f"emotion_{CONFIG['backbone']}", 'head'),
+        verbose=1,
     )
     histories.append(h1)
 
@@ -101,11 +102,14 @@ def train_model():
     if CONFIG['backbone'] in ('resnet50', 'efficientnet') and CONFIG['epochs_finetune'] > 0:
         print("\nPASSO 4: Treino fase 2 (fine-tuning do topo da base)...")
         model = EmotionCNNModels.enable_finetuning(
-            model, CONFIG['finetune_layers'], CONFIG['learning_rate_finetune'],
+            model, CONFIG['learning_rate_finetune'],
+            from_block=CONFIG['finetune_from_block'],
         )
         h2 = model.fit(
             train_ds, validation_data=val_ds,
-            epochs=CONFIG['epochs_finetune'], callbacks=callbacks, verbose=1,
+            epochs=CONFIG['epochs_finetune'],
+            callbacks=create_callbacks(f"emotion_{CONFIG['backbone']}", 'finetune'),
+            verbose=1,
         )
         histories.append(h2)
 
