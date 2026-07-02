@@ -30,7 +30,7 @@ import tensorflow as tf
 
 from config import CONFIG, EMOTIONS, SEED
 from data_loader import make_dataset
-from cnn_models import EmotionCNNModels
+from cnn_models import EmotionCNNModels, enable_mixed_precision
 
 np.random.seed(SEED)
 tf.random.set_seed(SEED)
@@ -135,6 +135,7 @@ if __name__ == "__main__":
     print(" GPU detectada." if gpus else " Sem GPU — a correr em CPU (ok para smoke test).")
     for gpu in gpus:
         tf.config.experimental.set_memory_growth(gpu, True)
+    enable_mixed_precision()
 
     try:
         sys.exit(main(args.n_train, args.n_val, args.n_test, args.batch_size))

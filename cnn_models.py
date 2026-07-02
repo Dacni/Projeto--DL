@@ -19,6 +19,18 @@ from tensorflow.keras.callbacks import ModelCheckpoint, EarlyStopping, ReduceLRO
 from config import CONFIG
 
 
+def enable_mixed_precision():
+    """Ativa mixed_float16 se houver GPU (em CPU torna o treino mais lento).
+
+    Chamar ANTES de EmotionCNNModels.build(). A camada de saída fica em
+    float32 (dtype explícito nas Dense finais) para estabilidade numérica
+    da sigmoid + focal loss.
+    """
+    if tf.config.list_physical_devices('GPU'):
+        keras.mixed_precision.set_global_policy('mixed_float16')
+        print(" Mixed precision (mixed_float16) ativada.")
+
+
 def _find_backbone(model):
     """Localiza a backbone (sub-modelo Functional) dentro do modelo de transfer learning."""
     for layer in model.layers:
@@ -75,7 +87,7 @@ class EmotionCNNModels:
             layers.Dropout(0.5),
             layers.Dense(256, activation='relu'),
             layers.Dropout(0.5),
-            layers.Dense(num_classes, activation='sigmoid'),
+            layers.Dense(num_classes, activation='sigmoid', dtype='float32'),
         ])
 
     @staticmethod
@@ -92,7 +104,7 @@ class EmotionCNNModels:
         x = layers.Dropout(0.5)(x)
         x = layers.Dense(256, activation='relu')(x)
         x = layers.Dropout(0.3)(x)
-        outputs = layers.Dense(num_classes, activation='sigmoid')(x)
+        outputs = layers.Dense(num_classes, activation='sigmoid', dtype='float32')(x)
         return keras.Model(inputs, outputs)
 
     @staticmethod

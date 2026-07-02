@@ -23,7 +23,7 @@ import tensorflow as tf
 
 from config import CONFIG, EMOTIONS, SEED
 from data_loader import make_dataset, compute_pos_weights, PACKED_DIR
-from cnn_models import EmotionCNNModels, create_callbacks
+from cnn_models import EmotionCNNModels, create_callbacks, enable_mixed_precision
 from evaluation import ModelEvaluator
 
 tf.random.set_seed(SEED)
@@ -134,6 +134,7 @@ if __name__ == "__main__":
             tf.config.experimental.set_memory_growth(gpu, True)
     else:
         print(" Sem GPU — treino em CPU (mais lento).")
+    enable_mixed_precision()
 
     try:
         train_model()
