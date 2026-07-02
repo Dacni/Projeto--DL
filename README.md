@@ -30,11 +30,24 @@ Sistema de classificacao de emocoes baseado exclusivamente em posturas corporais
   pelo que se usa a API Tasks com o modelo `models/blaze_face_short_range.tflite`
   (ver Instalacao). Se o modelo nao existir, faz fallback automatico para o Haar
   Cascade do OpenCV (menos preciso, sujeito a falsos positivos).
-- Quando `CONFIG['remove_faces'] = True` (config.py), o `data_loader` carrega
-  automaticamente os crops sem rosto; se a versao sem-rosto nao existir, faz
-  fallback para o crop original e avisa uma vez.
+- Quando `CONFIG['remove_faces'] = True` (config.py), o empacotamento
+  (`pack_dataset.py`) usa os crops sem rosto; se a versao sem-rosto nao existir,
+  faz fallback para o crop original (e reporta a cobertura por split).
 - Extracao de bounding boxes individuais
 - Normalizacao para 224x224 pixels
+
+### Pipeline de dados (tf.data + memmap)
+- `pack_dataset.py` consolida os ~34k crops `.npy` num unico array memmap
+  uint8 por split (`data/emotic/packed/X_<split>.npy` + `y_<split>.npy`).
+  Crops em falta ou truncados sao contados e SALTADOS no empacotamento
+  (nunca entram como imagens pretas). Os caminhos sao resolvidos pelo nome
+  do ficheiro contra as pastas locais (portavel entre maquinas/nuvem).
+- `data_loader.make_dataset()` cria um `tf.data.Dataset` sobre o memmap com
+  carregamento paralelo (`num_parallel_calls=AUTOTUNE`) e `prefetch(AUTOTUNE)`
+  — elimina os milhares de opens de ficheiros por epoca do pipeline antigo.
+- A augmentation (flip/rotacao/translacao/zoom) vive em camadas Keras dentro
+  do modelo (corre na GPU e desliga-se sozinha na inferencia), substituindo o
+  `ImageDataGenerator` legado em CPU.
 
 > **Nota de cor:** os crops `.npy` estao em RGB, mas `remove_face_mediapipe`
 > assume input BGR na conversao interna; `apply_face_removal.py` passa o array em
@@ -47,14 +60,22 @@ independentes) e **Binary Focal Crossentropy** (com `apply_class_balancing`),
 e nao softmax + categorical crossentropy.
 
 ### Modelo
-- **Arquitetura:** ResNet50 com Transfer Learning (configuravel em `config.py`:
-  `resnet50` | `efficientnet` | `custom`)
-- **Pre-processamento:** `resnet50.preprocess_input` (o esperado pelos pesos
-  ImageNet), nao um simples `/255`
+- **Arquitetura:** ResNet50 com Transfer Learning (configuravel via
+  `--backbone` ou `config.py`: `resnet50` | `efficientnet` | `efficientnetv2`
+  | `custom`; registo extensivel em `cnn_models.BACKBONES`)
+- **Pre-processamento:** `preprocess_input` da backbone (o esperado pelos
+  pesos ImageNet), nao um simples `/255`
 - **Treino em 2 fases:**
   - Fase 1 — cabeca (base congelada), Adam lr=1e-3, 15 epocas
-  - Fase 2 — fine-tuning do topo da base, Adam lr=1e-5, 25 epocas
+  - Fase 2 — fine-tuning a partir de um bloco NOMEADO da base (p.ex. `conv5_`
+    na ResNet50; robusto a mudancas de versao do Keras), Adam lr=1e-5, 25 epocas
+  - Checkpoints separados por fase (`_best_head.keras` / `_best_finetune.keras`):
+    a fase 2 nunca sobrescreve o melhor modelo da fase 1
+- **Mixed precision:** `mixed_float16` ativada automaticamente quando ha GPU
+  (camada de saida em float32 para estabilidade numerica)
 - **Loss:** Binary Focal Crossentropy (mitiga o desbalanceamento severo)
+- **Limiar de decisao:** otimizado POR CLASSE na validacao para maximizar F1
+  (guardado em `models/thresholds.json`); 0.5 apenas como fallback
 - **Splits:** os splits oficiais train/val/test do EMOTIC sao respeitados
 - **Batch size:** 32
 - **Metricas:** AUC (multi-label), Precision, Recall durante o treino;
@@ -66,12 +87,15 @@ e nao softmax + categorical crossentropy.
 .
 ├── config.py                  # Configuracoes globais e lista de emocoes (multi-hot)
 ├── load_emotic_direct.py     # Gera annotations.json (multi-etiqueta, splits oficiais)
-├── data_loader.py            # Geradores de dados (.npy + preprocess por backbone)
-├── cnn_models.py             # Arquiteturas, focal loss e fine-tuning em 2 fases
-├── face_removal.py           # Classe FaceRemover (MediaPipe/OpenCV + Gaussian Blur)
 ├── apply_face_removal.py     # Aplica o blur facial aos crops .npy (cache -> img_arrs_noface)
-├── evaluation.py             # Metricas multi-etiqueta (mAP, F1, AP por classe)
-├── train.py                  # Script principal de treino (ponto de entrada)
+├── pack_dataset.py           # Consolida os crops num memmap unico por split (packed/)
+├── data_loader.py            # Pipeline tf.data sobre os memmaps (preprocess por backbone)
+├── cnn_models.py             # Arquiteturas, augmentation, focal loss, fine-tuning, mixed precision
+├── face_removal.py           # Classe FaceRemover (MediaPipe/OpenCV + Gaussian Blur)
+├── evaluation.py             # Metricas multi-etiqueta (mAP, F1, AP por classe, limiares)
+├── train.py                  # Script principal de treino (ponto de entrada, argparse)
+├── smoke_test.py             # Verificacao rapida ponta-a-ponta do pipeline
+├── notebooks/train_cloud.ipynb  # Treino em GPU na nuvem (Kaggle/Colab)
 ├── visualize_emotic.py       # Visualizacao do dataset
 └── requirements.txt          # Dependencias
 ```
@@ -93,9 +117,22 @@ python load_emotic_direct.py
 # Aplicar remocao de rostos aos crops .npy (cache; corre uma vez)
 python apply_face_removal.py
 
-# Treinar modelo (le os crops sem rosto se CONFIG['remove_faces'] = True)
+# Empacotar os splits em memmaps unicos (corre uma vez; usa os crops sem
+# rosto se CONFIG['remove_faces'] = True)
+python pack_dataset.py
+
+# (Opcional mas recomendado) smoke test rapido do pipeline completo
+python smoke_test.py
+
+# Treinar modelo (ver opcoes com --help)
 python train.py
+python train.py --backbone efficientnetv2 --epochs-head 10 --batch-size 64
 ```
+
+### Treino em GPU na nuvem
+Ver `notebooks/train_cloud.ipynb`: sobe os ficheiros de `data/emotic/packed/`
+como Dataset do Kaggle (ou para o Google Drive no Colab) e corre o notebook —
+a GPU e a mixed precision sao detetadas automaticamente.
 
 ## Requisitos
 
@@ -131,7 +168,10 @@ python train.py
 1. Usar **keypoints de pose** (MediaPipe Pose) em vez da imagem crua
 2. Incorporar informacao **temporal** (video)
 3. Testar noutros datasets (BodyTalk, HAPPEI)
-4. Ajustar o **limiar** de decisao por classe (em vez de 0.5 global)
+
+> O ajuste do limiar de decisao por classe (antes listado como trabalho
+> futuro) foi implementado: `evaluation.optimize_thresholds` otimiza o limiar
+> de cada emocao na validacao para maximizar F1.
 
 ## Implicacoes Eticas
 
@@ -144,11 +184,13 @@ python train.py
 
 Apos execucao do treino:
 - `models/emotion_<backbone>_final.keras` - Modelo treinado (formato nativo Keras)
+- `models/emotion_<backbone>_best_head.keras` / `_best_finetune.keras` - Melhor checkpoint de cada fase
 - `models/emotions.json` - Ordem das 26 emocoes (alinhada com os vetores multi-hot)
+- `models/thresholds.json` - Limiar de decisao por emocao (otimizado na validacao)
 - `results/training_history.png` - Curvas de treino (loss/AUC/precision/recall)
 - `results/ap_per_class.png` - Average Precision por emocao
 - `results/classification_report.txt` - Relatorio multi-etiqueta detalhado
-- `results/ap_per_class.csv` - AP e suporte por emocao
+- `results/ap_per_class.csv` - AP, suporte e limiar por emocao
 
 ## Referencia
 
