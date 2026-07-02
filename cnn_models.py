@@ -13,10 +13,19 @@ import os
 import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers, models, optimizers
-from tensorflow.keras.applications import ResNet50, EfficientNetB0
+from tensorflow.keras.applications import ResNet50, EfficientNetB0, EfficientNetV2B0
 from tensorflow.keras.callbacks import ModelCheckpoint, EarlyStopping, ReduceLROnPlateau
 
 from config import CONFIG
+
+# Backbones de transfer learning disponíveis. Para acrescentar uma nova:
+# adicionar aqui o construtor + o bloco de fine-tuning, e o preprocess_input
+# correspondente em data_loader.get_preprocess_fn.
+BACKBONES = {
+    'resnet50': ResNet50,
+    'efficientnet': EfficientNetB0,
+    'efficientnetv2': EfficientNetV2B0,
+}
 
 # Bloco a partir do qual a backbone é descongelada na fase 2 (por NOME).
 DEFAULT_FINETUNE_BLOCK = {
@@ -118,25 +127,17 @@ class EmotionCNNModels:
         return keras.Model(inputs, outputs)
 
     @staticmethod
-    def create_resnet_transfer(input_shape, num_classes):
-        base = ResNet50(weights='imagenet', include_top=False, input_shape=input_shape)
-        return EmotionCNNModels._transfer_head(base, input_shape, num_classes)
-
-    @staticmethod
-    def create_efficientnet_transfer(input_shape, num_classes):
-        base = EfficientNetB0(weights='imagenet', include_top=False, input_shape=input_shape)
-        return EmotionCNNModels._transfer_head(base, input_shape, num_classes)
-
-    @staticmethod
     def build(backbone, input_shape, num_classes):
         """Constrói a arquitetura indicada em CONFIG['backbone']."""
-        if backbone == 'resnet50':
-            return EmotionCNNModels.create_resnet_transfer(input_shape, num_classes)
-        if backbone == 'efficientnet':
-            return EmotionCNNModels.create_efficientnet_transfer(input_shape, num_classes)
         if backbone == 'custom':
             return EmotionCNNModels.create_custom_cnn(input_shape, num_classes)
-        raise ValueError(f"Backbone desconhecida: {backbone}")
+        if backbone in BACKBONES:
+            base = BACKBONES[backbone](
+                weights='imagenet', include_top=False, input_shape=input_shape)
+            return EmotionCNNModels._transfer_head(base, input_shape, num_classes)
+        raise ValueError(
+            f"Backbone desconhecida: {backbone}. "
+            f"Disponíveis: {['custom'] + list(BACKBONES)}")
 
     @staticmethod
     def _metrics():
@@ -224,7 +225,7 @@ if __name__ == "__main__":
     print("=" * 70)
     input_shape = (CONFIG['img_height'], CONFIG['img_width'], 3)
     n = CONFIG['num_classes']
-    for bb in ('custom', 'resnet50', 'efficientnet'):
+    for bb in ['custom'] + list(BACKBONES):
         try:
             m = EmotionCNNModels.build(bb, input_shape, n)
             m = EmotionCNNModels.compile_model(m, CONFIG['learning_rate'])

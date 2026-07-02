@@ -82,7 +82,7 @@ def main(n_train, n_val, n_test, batch_size):
     check(f"loss da cabeça finito ({loss1:.4f})", np.isfinite(loss1))
 
     # ---- 4) Fase 2: fine-tuning (1 época) ----
-    if CONFIG['backbone'] in ('resnet50', 'efficientnet'):
+    if CONFIG['backbone'] != 'custom':
         print("\n[4/5] Treino fase 2 — fine-tuning (1 época)...")
         model = EmotionCNNModels.enable_finetuning(
             model, CONFIG['learning_rate_finetune'],

@@ -99,7 +99,7 @@ def train_model():
     histories.append(h1)
 
     # ---- Fase 2: fine-tuning ----
-    if CONFIG['backbone'] in ('resnet50', 'efficientnet') and CONFIG['epochs_finetune'] > 0:
+    if CONFIG['backbone'] != 'custom' and CONFIG['epochs_finetune'] > 0:
         print("\nPASSO 4: Treino fase 2 (fine-tuning do topo da base)...")
         model = EmotionCNNModels.enable_finetuning(
             model, CONFIG['learning_rate_finetune'],
