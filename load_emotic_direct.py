@@ -52,9 +52,11 @@ def process_split(csv_path, split_name):
 
     for _, row in df.iterrows():
         crop_name = str(row.get('Crop_name', ''))
-        npy_path = os.path.join(IMG_ARRS_DIR, crop_name)
+        # Caminho RELATIVO (portável entre máquinas/nuvem); os consumidores
+        # resolvem pelo basename contra as pastas locais de config.py.
+        npy_path = os.path.join('data', 'emotic', 'img_arrs', crop_name)
 
-        if not os.path.exists(npy_path):
+        if not os.path.exists(os.path.join(IMG_ARRS_DIR, crop_name)):
             missing += 1
             continue
 

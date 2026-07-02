@@ -21,6 +21,7 @@ results/
 data/emotic/img_arrs/
 data/emotic/img_arrs_noface/
 data/emotic/annotations.json
+data/emotic/packed/
 data/crops/
 data/processed/
 

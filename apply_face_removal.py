@@ -34,7 +34,7 @@ import cv2
 import numpy as np
 from tqdm import tqdm
 
-from config import IMG_ARRS_NOFACE
+from config import IMG_ARRS, IMG_ARRS_NOFACE
 from face_removal import FaceRemover
 
 ANNOTATIONS_FILE = os.path.join('data', 'emotic', 'annotations.json')
@@ -58,8 +58,11 @@ def process(limit=None):
     processed = skipped = faces_detected = failed = 0
 
     for item in tqdm(items, desc="Removendo rostos"):
-        src = item['image_path']
-        out_path = os.path.join(IMG_ARRS_NOFACE, os.path.basename(src))
+        # Resolve pelo basename contra a pasta local: annotations.json pode ter
+        # caminhos absolutos de outra máquina/localização do projeto.
+        name = os.path.basename(item['image_path'])
+        src = os.path.join(IMG_ARRS, name)
+        out_path = os.path.join(IMG_ARRS_NOFACE, name)
 
         # Cache: saltar apenas se a saída existir E parecer válida (não um header
         # truncado de 128 bytes, p.ex. de uma gravação interrompida por disco cheio).
