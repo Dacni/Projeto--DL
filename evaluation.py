@@ -22,13 +22,36 @@ from sklearn.metrics import (
 from config import CONFIG, EMOTIONS
 
 
+def optimize_thresholds(y_true, y_probs, grid=None):
+    """
+    Limiar de decisão POR CLASSE que maximiza o F1 na validação, em vez do
+    0.5 global. Classes sem sinal na validação (melhor F1 = 0) mantêm 0.5.
+
+    Returns:
+        np.ndarray (n_classes,) de limiares em [0, 1].
+    """
+    grid = np.arange(0.05, 0.96, 0.01) if grid is None else np.asarray(grid)
+    y_true = np.asarray(y_true)
+    thresholds = np.full(y_true.shape[1], 0.5, dtype=np.float32)
+    for c in range(y_true.shape[1]):
+        f1s = np.array([f1_score(y_true[:, c], y_probs[:, c] >= t, zero_division=0)
+                        for t in grid])
+        if f1s.max() > 0:
+            thresholds[c] = grid[int(f1s.argmax())]
+    return thresholds
+
+
 class ModelEvaluator:
     """Avalia um modelo multi-etiqueta treinado."""
 
     def __init__(self, model, class_names=None, threshold=None):
+        """`threshold` pode ser um escalar (global) ou um array por classe
+        (ver optimize_thresholds)."""
         self.model = model
         self.class_names = list(class_names) if class_names is not None else list(EMOTIONS)
-        self.threshold = threshold if threshold is not None else CONFIG['classification_threshold']
+        if threshold is None:
+            threshold = CONFIG['classification_threshold']
+        self.threshold = np.asarray(threshold, dtype=np.float32)
 
     def evaluate(self, dataset, y_true, save_dir='results'):
         """Avalia o modelo num tf.data.Dataset (SEM shuffle, na ordem de y_true)."""
@@ -79,13 +102,18 @@ class ModelEvaluator:
             'emotion': self.class_names,
             'support': y_true.sum(axis=0).astype(int),
             'average_precision': ap_per_class,
+            'threshold': np.broadcast_to(self.threshold, (len(self.class_names),)),
         }).sort_values('average_precision', ascending=False)
 
         path = os.path.join(save_dir, 'classification_report.txt')
         with open(path, 'w', encoding='utf-8') as f:
             f.write("RELATÓRIO DE CLASSIFICAÇÃO MULTI-ETIQUETA\n")
             f.write("=" * 60 + "\n\n")
-            f.write(f"Limiar: {self.threshold}\n\n")
+            if self.threshold.ndim == 0:
+                f.write(f"Limiar: {float(self.threshold)} (global)\n\n")
+            else:
+                f.write("Limiar: por classe, otimizado para F1 na validação "
+                        "(coluna 'threshold' abaixo)\n\n")
             f.write(report + "\n\n")
             f.write("Average Precision por emoção (ordenado):\n")
             f.write(ap_df.to_string(index=False))
@@ -107,4 +135,25 @@ class ModelEvaluator:
 
 
 if __name__ == "__main__":
-    print(" Módulo de avaliação multi-etiqueta carregado.")
+    print(" TESTE DO MÓDULO DE AVALIAÇÃO (optimize_thresholds, dados sintéticos)")
+    rng = np.random.default_rng(42)
+    n = 500
+    y_true = (rng.random((n, 3)) < [0.5, 0.1, 0.02]).astype(float)
+    # probs correlacionadas com y_true mas com escalas diferentes por classe
+    y_probs = np.clip(y_true * [0.4, 0.3, 0.2] + rng.random((n, 3)) * 0.5, 0, 1)
+
+    th = optimize_thresholds(y_true, y_probs)
+    assert th.shape == (3,) and ((th >= 0.05) & (th <= 0.95)).all()
+
+    # F1 com limiares otimizados >= F1 com 0.5 global (em cada classe)
+    for c in range(3):
+        f1_opt = f1_score(y_true[:, c], y_probs[:, c] >= th[c], zero_division=0)
+        f1_05 = f1_score(y_true[:, c], y_probs[:, c] >= 0.5, zero_division=0)
+        assert f1_opt >= f1_05, f"classe {c}: {f1_opt:.3f} < {f1_05:.3f}"
+
+    # classe sem positivos na validação mantém o fallback 0.5
+    y_true[:, 2] = 0
+    th2 = optimize_thresholds(y_true, y_probs)
+    assert th2[2] == 0.5
+
+    print(" TESTE PASSOU.")

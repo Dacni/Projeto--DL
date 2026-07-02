@@ -24,7 +24,7 @@ import tensorflow as tf
 from config import CONFIG, EMOTIONS, SEED
 from data_loader import make_dataset, compute_pos_weights, PACKED_DIR
 from cnn_models import EmotionCNNModels, create_callbacks, enable_mixed_precision
-from evaluation import ModelEvaluator
+from evaluation import ModelEvaluator, optimize_thresholds
 
 tf.random.set_seed(SEED)
 
@@ -67,7 +67,7 @@ def train_model():
     try:
         train_ds, y_train = make_dataset(
             'train', CONFIG['batch_size'], CONFIG['backbone'], shuffle=True)
-        val_ds, _ = make_dataset('val', CONFIG['batch_size'], CONFIG['backbone'])
+        val_ds, y_val = make_dataset('val', CONFIG['batch_size'], CONFIG['backbone'])
         test_ds, y_test = make_dataset('test', CONFIG['batch_size'], CONFIG['backbone'])
     except FileNotFoundError as e:
         print(f" ERRO: {e}")
@@ -111,9 +111,19 @@ def train_model():
 
     _plot_history(histories, 'results/training_history.png')
 
+    # ---- Limiares por classe (otimizados na validação, nunca no teste) ----
+    print("\nPASSO 5: Otimizar limiares de decisão por classe na validação...")
+    val_probs = model.predict(val_ds, verbose=1)
+    thresholds = optimize_thresholds(y_val, val_probs)
+    with open('models/thresholds.json', 'w', encoding='utf-8') as f:
+        json.dump({e: float(t) for e, t in zip(EMOTIONS, thresholds)},
+                  f, ensure_ascii=False, indent=2)
+    print(f" Limiares por classe salvos em models/thresholds.json "
+          f"(mín {thresholds.min():.2f}, máx {thresholds.max():.2f})")
+
     # ---- Avaliação ----
-    print("\nPASSO 5: Avaliar no conjunto de teste...")
-    evaluator = ModelEvaluator(model, class_names=EMOTIONS)
+    print("\nPASSO 6: Avaliar no conjunto de teste...")
+    evaluator = ModelEvaluator(model, class_names=EMOTIONS, threshold=thresholds)
     evaluator.evaluate(test_ds, y_test)
 
     # ---- Guardar ----
