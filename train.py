@@ -2,16 +2,21 @@
 Script de treino do projeto — Reconhecimento de Emoções através de Posturas Corporais.
 
 Pipeline:
-  1. Carrega annotations.json (multi-etiqueta) usando os splits oficiais do EMOTIC.
-  2. Constrói a backbone escolhida em CONFIG['backbone'].
+  1. Carrega os splits oficiais empacotados (pack_dataset.py) via tf.data.
+  2. Constrói a backbone escolhida (--backbone ou CONFIG['backbone']).
   3. Treino em 2 fases: cabeça (base congelada) + fine-tuning (topo da base).
-  4. Avalia no conjunto de teste com métricas multi-etiqueta (mAP, F1, AP/classe).
-  5. Guarda modelo (.keras) e gráficos de treino.
+  4. Otimiza limiares de decisão por classe na validação.
+  5. Avalia no conjunto de teste com métricas multi-etiqueta (mAP, F1, AP/classe).
+  6. Guarda modelo (.keras), limiares e gráficos de treino.
+
+Nota: remove_faces é decidido em config.py e aplicado no EMPACOTAMENTO
+(pack_dataset.py), não aqui — para mudar, reexecutar o pack.
 """
 
 import os
 import sys
 import json
+import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -23,7 +28,8 @@ import tensorflow as tf
 
 from config import CONFIG, EMOTIONS, SEED
 from data_loader import make_dataset, compute_pos_weights, PACKED_DIR
-from cnn_models import EmotionCNNModels, create_callbacks, enable_mixed_precision
+from cnn_models import (EmotionCNNModels, BACKBONES, create_callbacks,
+                        enable_mixed_precision)
 from evaluation import ModelEvaluator, optimize_thresholds
 
 tf.random.set_seed(SEED)
@@ -140,7 +146,39 @@ def train_model():
     print("\n TREINO CONCLUÍDO.")
 
 
+def parse_args():
+    """Overrides de linha de comando; os defaults vêm de config.CONFIG."""
+    p = argparse.ArgumentParser(description="Treino EMOTIC (posturas, multi-etiqueta)")
+    p.add_argument('--backbone', choices=['custom'] + list(BACKBONES),
+                   default=CONFIG['backbone'])
+    p.add_argument('--epochs-head', type=int, default=CONFIG['epochs_head'])
+    p.add_argument('--epochs-finetune', type=int, default=CONFIG['epochs_finetune'])
+    p.add_argument('--lr', type=float, default=CONFIG['learning_rate'])
+    p.add_argument('--lr-finetune', type=float, default=CONFIG['learning_rate_finetune'])
+    p.add_argument('--batch-size', type=int, default=CONFIG['batch_size'])
+    p.add_argument('--finetune-from-block', default=CONFIG['finetune_from_block'],
+                   help="bloco da backbone a partir do qual descongelar (default: auto)")
+    p.add_argument('--deterministic', action='store_true',
+                   help="determinismo total de ops TF (reprodutível, mas mais lento)")
+    return p.parse_args()
+
+
 if __name__ == "__main__":
+    args = parse_args()
+    CONFIG.update(
+        backbone=args.backbone,
+        epochs_head=args.epochs_head,
+        epochs_finetune=args.epochs_finetune,
+        learning_rate=args.lr,
+        learning_rate_finetune=args.lr_finetune,
+        batch_size=args.batch_size,
+        finetune_from_block=args.finetune_from_block,
+    )
+
+    if args.deterministic:
+        tf.config.experimental.enable_op_determinism()
+        print(" Determinismo total de operações TF ativado (mais lento).")
+
     gpus = tf.config.list_physical_devices('GPU')
     if gpus:
         print(f" GPU detectada: {len(gpus)} dispositivo(s)")
