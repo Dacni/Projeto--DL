@@ -1,6 +1,5 @@
 import cv2
 import numpy as np
-from tqdm import tqdm
 import os
 
 # Caminho por omissão do modelo BlazeFace (API MediaPipe Tasks).
@@ -153,39 +152,9 @@ class FaceRemover:
         else:
             return self.remove_face_opencv(image)
 
-    def process_batch(self, image_paths, output_dir):
-        """
-        Processa um lote de imagens
-
-        Args:
-            image_paths: lista de caminhos para imagens
-            output_dir: diretório de saída
-        """
-        os.makedirs(output_dir, exist_ok=True)
-
-        processed_count = 0
-        failed_count = 0
-
-        for img_path in tqdm(image_paths, desc="Removendo rostos"):
-            try:
-                img = cv2.imread(img_path)
-                if img is not None:
-                    processed = self.remove_face(img)
-
-                    # Salvar com mesmo nome
-                    filename = os.path.basename(img_path)
-                    output_path = os.path.join(output_dir, filename)
-                    cv2.imwrite(output_path, processed)
-                    processed_count += 1
-                else:
-                    failed_count += 1
-            except Exception as e:
-                print(f"\nErro ao processar {img_path}: {e}")
-                failed_count += 1
-
-        print(f"\n Processadas: {processed_count}")
-        if failed_count > 0:
-            print(f" Falhadas: {failed_count}")
+    # NOTA: o antigo process_batch foi removido — usava cv2.imread, que NÃO lê
+    # .npy (era a origem do bug das imagens pretas). O processamento em lote
+    # dos crops .npy é feito por apply_face_removal.py (np.load + cache).
 
     def close(self):
         """Liberta o detetor MediaPipe (idempotente)."""
