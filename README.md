@@ -27,9 +27,30 @@ crops, per-class decision thresholds optimized on the validation split.
 | Recall micro | 0.8319 |
 | Precision micro | 0.3094 |
 
-For reference, the original EMOTIC baseline (Kosti et al., body + context
-streams, faces visible) reports ~0.27 mAP — this posture-only model reaches a
-comparable range while discarding facial information entirely.
+### Interpretation
+
+Two reference points put the mAP of 0.2534 in context:
+
+- **Chance level: mAP ≈ 0.17** — the mean class prevalence of the test set
+  (7,278 samples), i.e. what a random ranking would score. The model sits
+  ~50% above chance, so it learned genuine postural signal.
+- **Original EMOTIC baseline (Kosti et al.): ~0.27 mAP** — obtained with two
+  streams (body + whole-scene context) and **visible faces**. This model gets
+  within ~2 points of it using a single stream and blurred faces.
+
+The honest reading: a moderate result in absolute terms, but strong evidence
+for the project's actual research question — body posture alone carries a
+substantial fraction of the emotional signal. Posture-salient emotions
+(Engagement, Confidence, Excitement) are recognized well; face-dependent and
+rare emotions (Fear, Pain, Embarrassment) stay near chance, which is the
+expected cost of removing facial information. Even low-AP rare classes such as
+Suffering (AP 0.176 at ~2% prevalence, 8× above chance) show the model did not
+collapse onto the majority class. The main practical limitation is precision:
+the validation-optimized thresholds favor recall (micro recall 0.83 vs. micro
+precision 0.31), so concrete predictions include many false positives.
+
+Modern multi-stream / transformer approaches on EMOTIC (with faces) report
+0.30–0.38 mAP, which bounds how much headroom remains.
 
 ### Per-class highlights (Average Precision)
 
